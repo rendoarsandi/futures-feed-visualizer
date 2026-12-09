@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Monitor, DEFAULT_SETTINGS, SPOT_INDEX, POLYMARKET_INDEX, POLYMARKET_ETH_INDEX, WEIGHTED_INDEX } from '../public/engine.js';
+import { Monitor, DEFAULT_SETTINGS, SPOT_INDEX, POLYMARKET_INDEX, POLYMARKET_ETH_INDEX, PREDICTFUN_INDEX, WEIGHTED_INDEX } from '../public/engine.js';
 const START = 1800000000000;
 function wire(venue, price, at, id, overrides = {}) {
   const ms = Math.floor(at);
@@ -14,11 +14,12 @@ function wire(venue, price, at, id, overrides = {}) {
     { e: 'aggTrade', E: ms, s: 'BTCUSDT', p: String(price), T: ms, a: String(id) },
     { event_type: 'last_trade_price', asset_id: 'poly-btc-5m-up', price: String(price), timestamp: String(ms), transaction_hash: String(id), side: 'BUY', size: '10' },
     { event_type: 'last_trade_price', asset_id: 'poly-eth-5m-up', price: String(price), timestamp: String(ms), transaction_hash: String(id), side: 'BUY', size: '10' },
+    { type: 'M', topic: 'predictOrderbook/4304695', data: { marketId: 4304695, updateTimestampMs: ms, lastOrderSettled: { id: String(id), kind: 'LIMIT', marketId: 4304695, outcome: 'Yes', price: String(price), side: 'Ask' } } },
   ];
   return JSON.stringify({ ...messages[venue], ...overrides });
 }
 function send(m, venue, price, at, id) { return m.frame(venue, wire(venue, price, at, id), at); }
-function warm(m, prices = [100, 200, 300, 400, 500, 600, 100, .5, .5]) {
+function warm(m, prices = [100, 200, 300, 400, 500, 600, 100, .5, .5, .5]) {
   prices.forEach((price, i) => { m.connection(i, true); send(m, i, price, START, 1); send(m, i, price, START + 200, 2); });
   m.state(START + 200);
 }
@@ -364,6 +365,43 @@ test('Polymarket ETH 5m tracks executed Up trades visually without simulated buy
   assert.equal(m.state(START + 300003).series[POLYMARKET_ETH_INDEX].price, .51);
 });
 
+test('Predict.fun BTC 5m tracks lastOrderSettled visually, deduplicates orderbook repeats and resets on rollover', () => {
+  const m = new Monitor(DEFAULT_SETTINGS, START); warm(m);
+  m.market(PREDICTFUN_INDEX, { slug: 'btc-updown-5m-6000000', assetId: '4304695', expiresAt: START + 300000 });
+  m.connection(PREDICTFUN_INDEX, true);
+  const weightedBefore = m.state(START + 200).series[WEIGHTED_INDEX];
+  // Ignore pure orderbook snapshots, foreign market IDs, out-of-range prices, and heartbeats.
+  assert.equal(m.frame(PREDICTFUN_INDEX, JSON.stringify({ type: 'M', topic: 'predictOrderbook/4304695', data: { marketId: 4304695, updateTimestampMs: START + 201, bids: [[0.51, 10]] } }), START + 201), 0);
+  assert.equal(m.frame(PREDICTFUN_INDEX, wire(PREDICTFUN_INDEX, .48, START + 202, 'ord-other', { topic: 'predictOrderbook/9999999' }), START + 202), 0);
+  assert.equal(m.frame(PREDICTFUN_INDEX, wire(PREDICTFUN_INDEX, 1.05, START + 203, 'ord-bad'), START + 203), 0);
+  assert.equal(m.frame(PREDICTFUN_INDEX, JSON.stringify({ type: 'M', topic: 'heartbeat', data: START + 204 }), START + 204), 0);
+  assert.equal(m.frame(PREDICTFUN_INDEX, wire(PREDICTFUN_INDEX, .5, START + 210, 'ord-1'), START + 210), 1);
+  // Subsequent orderbook ticks repeat the same lastOrderSettled.id with a newer updateTimestampMs.
+  assert.equal(m.frame(PREDICTFUN_INDEX, wire(PREDICTFUN_INDEX, .5, START + 260, 'ord-1'), START + 260), 0);
+  assert.equal(m.frame(PREDICTFUN_INDEX, wire(PREDICTFUN_INDEX, .55, START + 410, 'ord-2'), START + 410), 1);
+  let state = m.state(START + 410);
+  const pf = state.series[PREDICTFUN_INDEX];
+  assert.equal(pf.ready, true);
+  assert.equal(pf.price, .55);
+  close(pf.move, 10);
+  assert.equal(pf.up, 0);
+  assert.equal(pf.down, 0);
+  assert.ok(state.recent.every(e => e.series !== PREDICTFUN_INDEX));
+  assert.deepEqual(state.series[WEIGHTED_INDEX], weightedBefore);
+  // Expiry invalidates the expired market and rollover clears held price and baseline.
+  assert.equal(m.frame(PREDICTFUN_INDEX, wire(PREDICTFUN_INDEX, .99, START + 300000, 'ord-exp'), START + 300000), 0);
+  assert.equal(m.state(START + 300000).series[PREDICTFUN_INDEX].ready, false);
+  m.market(PREDICTFUN_INDEX, { slug: 'btc-updown-5m-6000300', assetId: '4304700', expiresAt: START + 600000 });
+  m.connection(PREDICTFUN_INDEX, true);
+  state = m.state(START + 300001);
+  assert.equal(state.series[PREDICTFUN_INDEX].price, 0);
+  assert.equal(state.series[PREDICTFUN_INDEX].ready, false);
+  assert.equal(state.series[PREDICTFUN_INDEX].slug, 'btc-updown-5m-6000300');
+  assert.equal(m.frame(PREDICTFUN_INDEX, wire(PREDICTFUN_INDEX, .99, START + 300002, 'ord-stale'), START + 300002), 0);
+  assert.equal(m.frame(PREDICTFUN_INDEX, JSON.stringify({ type: 'M', topic: 'predictOrderbook/4304700', data: { marketId: 4304700, updateTimestampMs: START + 300003, lastOrderSettled: { id: 'ord-new-1', marketId: 4304700, price: '0.51' } } }), START + 300003), 1);
+  assert.equal(m.state(START + 300003).series[PREDICTFUN_INDEX].price, .51);
+});
+
 test('diagnostic lag tracks event age, contributes to weighted lag and resets on forward gap or reconnect', () => {
   const m = new Monitor({ ...DEFAULT_SETTINGS, weights: [1, 1, 0, 0, 0, 0] }, START);
   m.connection(0, true);
@@ -409,6 +447,7 @@ test('diagnostic lag tracks event age, contributes to weighted lag and resets on
   assert.equal(demoState.series[SPOT_INDEX].lag, 0);
   assert.equal(demoState.series[POLYMARKET_INDEX].lag, 100);
   assert.equal(demoState.series[POLYMARKET_ETH_INDEX].lag, 110);
+  assert.equal(demoState.series[PREDICTFUN_INDEX].lag, 120);
   assert.equal(demoState.series[WEIGHTED_INDEX].lag, 113);
 });
 

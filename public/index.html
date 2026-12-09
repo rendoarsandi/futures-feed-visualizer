@@ -20,7 +20,7 @@
         <button type="button" data-view="all" aria-pressed="true">All</button>
         <button type="button" data-view="spot-fut" aria-pressed="false" title="Focus Binance Futures vs Binance Spot without disconnecting other streams">Spot vs Fut</button>
         <button type="button" data-view="futures" aria-pressed="false" title="Focus futures venues and Weighted">Futures</button>
-        <button type="button" data-view="poly" aria-pressed="false" title="Focus Binance, Weighted and Polymarket 5m">5m Poly</button>
+        <button type="button" data-view="poly" aria-pressed="false" title="Focus Binance, Weighted, Polymarket 5m and Predict.fun BTC 5m">5m Poly</button>
       </div>
       <div class="control-group">
         <label for="window">Window</label>
@@ -69,7 +69,7 @@
           <span class="heading-legend">Solid: ready · dashed: held · right axis: 5m Up (¢)</span>
         </div>
         <div class="plot" id="price-plot">
-          <canvas id="price-chart" aria-label="Line chart comparing six futures prices, Binance Spot, Polymarket BTC 5m Up, Polymarket ETH 5m Up and weighted futures price"></canvas>
+          <canvas id="price-chart" aria-label="Line chart comparing six futures prices, Binance Spot, Polymarket BTC 5m Up, Polymarket ETH 5m Up, Predict.fun BTC 5m Up and weighted futures price"></canvas>
           <div class="empty" id="empty">Waiting for live trade executions…</div>
         </div>
       </section>
@@ -95,7 +95,7 @@
       <section class="side-section">
         <div class="section-heading">
           <h2>Feeds</h2>
-          <span id="ready-count">0 / 9 ready</span>
+          <span id="ready-count">0 / 10 ready</span>
         </div>
         <table class="feed-table">
           <thead>
