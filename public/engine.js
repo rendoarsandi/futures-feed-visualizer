@@ -189,7 +189,13 @@ export function parseTrades(index, frame, assetId = null) {
     const events = Array.isArray(frame) ? frame : [frame];
     trades = events
       .filter(t => t?.event_type === 'last_trade_price' && typeof t.asset_id === 'string' && t.asset_id && (!assetId || t.asset_id === assetId))
-      .map(t => ({ price: t.price, eventMS: t.timestamp, id: typeof t.transaction_hash === 'string' ? t.transaction_hash : null }));
+      .map(t => ({
+        price: t.price,
+        eventMS: t.timestamp,
+        id: typeof t.transaction_hash === 'string' && t.transaction_hash
+          ? t.transaction_hash
+          : `${t.asset_id}:${t.price}:${t.size ?? ''}:${t.side ?? ''}`,
+      }));
   } else if (index === PREDICTFUN_INDEX && frame.type === 'M' && typeof frame.topic === 'string' && frame.topic.startsWith('predictOrderbook/')) {
     const d = frame.data, t = d?.lastOrderSettled, topicId = frame.topic.slice(17);
     if (t && topicId && (!assetId || (topicId === assetId && String(d.marketId ?? topicId) === assetId && String(t.marketId ?? topicId) === assetId))) {

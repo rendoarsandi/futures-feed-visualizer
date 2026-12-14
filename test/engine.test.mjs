@@ -329,6 +329,18 @@ test('Polymarket 5m tracks executed Up trades visually without simulated buy cou
   assert.equal(m.state(START + 300003).series[POLYMARKET_INDEX].price, .51);
 });
 
+test('Polymarket 5m accepts NEX last_trade_price events with empty transaction_hash and deduplicates replays', () => {
+  const m = new Monitor(DEFAULT_SETTINGS, START); warm(m);
+  m.market(POLYMARKET_INDEX, { slug: 'btc-updown-5m-6000000', assetId: 'up-token-1', expiresAt: START + 300000 });
+  m.connection(POLYMARKET_INDEX, true);
+  assert.equal(m.frame(POLYMARKET_INDEX, wire(POLYMARKET_INDEX, .5, START + 210, '', { asset_id: 'up-token-1', size: '5', side: 'BUY' }), START + 210), 1);
+  // Exact replay at same timestamp/price/size/side is deduplicated.
+  assert.equal(m.frame(POLYMARKET_INDEX, wire(POLYMARKET_INDEX, .5, START + 210, '', { asset_id: 'up-token-1', size: '5', side: 'BUY' }), START + 211), 0);
+  // Distinct price fill at the same timestamp is accepted.
+  assert.equal(m.frame(POLYMARKET_INDEX, wire(POLYMARKET_INDEX, .55, START + 210, '', { asset_id: 'up-token-1', size: '3.2', side: 'BUY' }), START + 212), 1);
+  assert.equal(m.state(START + 212).series[POLYMARKET_INDEX].price, .55);
+});
+
 test('Polymarket ETH 5m tracks executed Up trades visually without simulated buy counts and resets on market rollover', () => {
   const m = new Monitor(DEFAULT_SETTINGS, START); warm(m);
   m.market(POLYMARKET_ETH_INDEX, { slug: 'eth-updown-5m-6000000', assetId: 'up-eth-token-1', expiresAt: START + 300000 });
