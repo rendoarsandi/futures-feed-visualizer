@@ -193,3 +193,46 @@ test('live worker disconnects crossed-out markets, preserves toggles through set
   assert.equal((await wait).allClosed, true);
   await exit;
 });
+
+test('worker start respects initial disabled market IDs without opening their sockets', { timeout: 10000 }, async t => {
+  const bootstrap = `
+    const { parentPort } = require('node:worker_threads');
+    const sockets = [];
+    globalThis.self = globalThis;
+    globalThis.close = () => process.exit(0);
+    globalThis.postMessage = data => parentPort.postMessage(data);
+    globalThis.fetch = async () => ({ ok: false });
+    globalThis.WebSocket = class {
+      static CONNECTING = 0; static OPEN = 1;
+      constructor(url) { this.url = url; this.closed = false; this.readyState = 1; sockets.push(this); queueMicrotask(() => this.onopen?.()); }
+      send() {}
+      close() { this.closed = true; this.readyState = 3; }
+    };
+    import(${JSON.stringify(moduleURL)}).then(() => {
+      parentPort.on('message', data => {
+        if (data.type === 'inspect') parentPort.postMessage({ type: 'sockets', sockets: sockets.map(s => ({ url: s.url, closed: s.closed })) });
+        else globalThis.onmessage({ data });
+      });
+      parentPort.postMessage({ type: 'ready' });
+    });
+  `;
+  const worker = new Worker(bootstrap, { eval: true });
+  t.after(() => worker.terminate());
+  const next = type => new Promise(resolve => {
+    const listen = data => { if (data.type === type) { worker.off('message', listen); resolve(data); } };
+    worker.on('message', listen);
+  });
+  await next('ready');
+  const wait = next('state');
+  worker.postMessage({ type: 'start', disabled: ['bybit', 'binance-spot', 'polymarket-5m', 'polymarket-eth-5m', 'predictfun-5m', 'weighted', 'nonexistent'] });
+  const initial = (await wait).state;
+  assert.equal(initial.series.find(s => s.id === 'bybit').enabled, false);
+  assert.equal(initial.series.find(s => s.id === 'binance-spot').enabled, false);
+  assert.equal(initial.series.find(s => s.id === 'weighted').enabled, false);
+  assert.equal(initial.series.find(s => s.id === 'binance').enabled, true);
+  worker.postMessage({ type: 'inspect' });
+  const sockets = (await next('sockets')).sockets;
+  assert.equal(sockets.length, 5);
+  assert.ok(sockets.every(s => !['stream.bybit.com', 'stream.binance.com', 'ws-subscriptions-clob.polymarket.com', 'ws.predict.fun'].includes(new URL(s.url).hostname)));
+  const exit = once(worker, 'exit'); worker.postMessage({ type: 'stop' }); await exit;
+});

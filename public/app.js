@@ -1,4 +1,4 @@
-import { NAMES as names, DEFAULT_SETTINGS, SPOT_INDEX, POLYMARKET_INDEX, POLYMARKET_ETH_INDEX, PREDICTFUN_INDEX, WEIGHTED_INDEX } from './engine.js';
+import { IDS, NAMES as names, DEFAULT_SETTINGS, SPOT_INDEX, POLYMARKET_INDEX, POLYMARKET_ETH_INDEX, PREDICTFUN_INDEX, WEIGHTED_INDEX } from './engine.js';
 
 const colors = ['#f4c768', '#6aa9ff', '#c6a0f6', '#f78d98', '#d4e294', '#e9ab74', '#67d5ef', '#ff79c6', '#e056fd', '#ff9f43', '#63e0bb'];
 const shortNames = ['Binance Fut.', 'Bybit', 'OKX', 'Hyperliquid', 'Deribit', 'Kraken Fut.', 'Binance Spot', 'Poly BTC 5m', 'Poly ETH 5m', 'Predict BTC 5m', 'Weighted'];
@@ -348,7 +348,22 @@ function accept(next) {
   if (!frozenAt || visibilityChanged) requestDraw();
 }
 
-const worker = new Worker(new URL('./feed-worker.js?v=7', import.meta.url), { type: 'module' });
+const DISABLED_MARKETS_KEY = 'ffv:disabled-markets';
+function loadDisabledMarkets() {
+  try {
+    const raw = localStorage.getItem(DISABLED_MARKETS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string' && IDS.includes(id)) : [];
+  } catch { return []; }
+}
+function saveDisabledMarkets(disabledIds) {
+  try {
+    if (disabledIds.length) localStorage.setItem(DISABLED_MARKETS_KEY, JSON.stringify(disabledIds));
+    else localStorage.removeItem(DISABLED_MARKETS_KEY);
+  } catch {}
+}
+
+const worker = new Worker(new URL('./feed-worker.js?v=8', import.meta.url), { type: 'module' });
 let requestID = 0;
 const requests = new Map();
 worker.onmessage = ({ data }) => {
@@ -366,7 +381,7 @@ worker.onmessage = ({ data }) => {
   }
 };
 worker.onerror = () => { $('connection').textContent = 'Feed worker stopped · reload to reconnect'; $('connection').className = 'connection offline'; };
-worker.postMessage({ type: 'start', demo: new URLSearchParams(location.search).get('demo') === '1' });
+worker.postMessage({ type: 'start', demo: new URLSearchParams(location.search).get('demo') === '1', disabled: loadDisabledMarkets() });
 worker.postMessage({ type: 'visibility', visible: !document.hidden });
 window.addEventListener('pagehide', () => { worker.terminate(); });
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
@@ -385,6 +400,11 @@ async function toggleMarket(index) {
   rows[index].pending = rows[index].button.disabled = true;
   try {
     await sendRequest('market', { index, enabled });
+    const disabledIds = state.series
+      .map((s, i) => ({ id: IDS[i], enabled: i === index ? enabled : s.enabled }))
+      .filter((s) => !s.enabled)
+      .map((s) => s.id);
+    saveDisabledMarkets(disabledIds);
     requestDraw();
   } catch (error) { $('form-status').className = 'error'; $('form-status').textContent = error.message; }
   finally { rows[index].pending = rows[index].button.disabled = false; }

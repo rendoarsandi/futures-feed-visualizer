@@ -1,4 +1,4 @@
-import { Monitor, DEFAULT_SETTINGS, SPOT_INDEX, validateSettings } from './engine.js';
+import { IDS, Monitor, DEFAULT_SETTINGS, SPOT_INDEX, validateSettings } from './engine.js';
 import { StreamConnection } from './streams.js';
 const now = () => performance.timeOrigin + performance.now();
 let monitor = null, connections = [], ticker = null, awaitingPaint = false, visible = true;
@@ -22,7 +22,15 @@ self.onmessage = ({ data }) => {
     if (data.type === 'ack') { awaitingPaint = false; return; }
     if (data.type === 'start') {
       closeStreams(); clearInterval(ticker); awaitingPaint = false;
-      monitor = new Monitor(DEFAULT_SETTINGS, now(), data.demo === true); openStreams();
+      const at = now();
+      monitor = new Monitor(DEFAULT_SETTINGS, at, data.demo === true);
+      if (Array.isArray(data.disabled)) {
+        for (const id of data.disabled) {
+          const index = IDS.indexOf(id);
+          if (index >= 0) monitor.setEnabled(index, false, at);
+        }
+      }
+      openStreams();
       ticker = setInterval(publish, 50); publish();
     } else if (data.type === 'visibility' && monitor) {
       visible = data.visible === true;
